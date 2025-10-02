@@ -20,10 +20,11 @@ start_time = time.time()
 
 # ROI line position
 roi_y = 200
-roi_offset = 40   # band height
+roi_offset = 40
 
-prev_count = 0
-stable_count = 0
+# Keep track of vehicles counted
+counted_ids = set()
+total_count = 0
 
 while True:
     ret, frame = cap.read()
@@ -33,38 +34,43 @@ while True:
     frame_id += 1
     timestamp = round(time.time() - start_time, 2)
 
-    results = model(frame, verbose=False)
+    # Use tracker
+    results = model.track(source=frame, tracker="bytetrack.yaml", persist=True, verbose=False)
 
-    # Count vehicles only inside ROI
-    count = 0
+    count_in_frame = 0
     for r in results:
         for box in r.boxes:
             cls = int(box.cls[0])
             label = model.names[cls]
-            if label in ["car", "bus", "truck", "motorbike"]:
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
-                if (roi_y - roi_offset) <= cy <= (roi_y + roi_offset):
-                    count += 1
-                x1, y1, x2, y2 = map(int, box.xyxy[0])
-                cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-                cv2.putText(frame, label, (x1, y1 - 10),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
+            if label not in ["car", "bus", "truck", "motorbike"]:
+                continue
 
-    # Noise filter: if count drops sharply, ignore for 1 frame
-    if abs(count - prev_count) > 3:  
-        count = prev_count  
-    else:
-        prev_count = count
+            x1, y1, x2, y2 = map(int, box.xyxy[0])
+            cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
 
-    stable_count = count
+            # Draw box and label
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.putText(frame, f"{label}", (x1, y1 - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
-    writer.writerow([timestamp, frame_id, stable_count])
+            # Count vehicle when it crosses ROI
+            if box.id is not None:
+                track_id = int(box.id[0])
+                if (roi_y - roi_offset) <= cy <= (roi_y + roi_offset) and track_id not in counted_ids:
+                    total_count += 1
+                    counted_ids.add(track_id)
 
-    # Display
+            # Optional: count vehicles in ROI (visual)
+            if (roi_y - roi_offset) <= cy <= (roi_y + roi_offset):
+                count_in_frame += 1
+
+    # Write CSV
+    writer.writerow([timestamp, frame_id, total_count])
+
+    # Display ROI and count
     cv2.line(frame, (0, roi_y), (frame.shape[1], roi_y), (255, 0, 0), 2)
-    cv2.putText(frame, f"Vehicles in ROI: {stable_count}", (20, 50),
+    cv2.putText(frame, f"Vehicles counted: {total_count}", (20, 50),
                 cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
     cv2.imshow("YOLO Traffic Detection", frame)
 
